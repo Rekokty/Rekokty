@@ -57,6 +57,7 @@ h3{font-size:.78rem;text-transform:uppercase;letter-spacing:.08em;color:var(--mu
 /* Jadłospis */
 .days{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:14px;align-items:start}
 .day{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);min-width:0;overflow:hidden}
+.day.today{border-color:var(--leaf);scroll-margin-top:calc(env(safe-area-inset-top,0px) + 56px)}
 .day>header{padding:12px 14px 8px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 .day>header b{font-family:var(--display);font-size:1.08rem;text-transform:capitalize}
 .meal{border-top:1px solid var(--line)}
@@ -211,7 +212,7 @@ const ING={
   owoce:["Owoce jagodowe (świeże lub mrożone)","w",50,1,0.5,9,""]
 };
 const CATS=[["w","Warzywa i owoce"],["n","Nabiał i jajka"],["m","Mięso i ryby"],["z","Pieczywo i zboża"],["s","Spiżarnia"]];
-const SLOTS=[["S","Śniadanie",.25],["O","Obiad",.35],["P","Przekąska",.15],["K","Kolacja",.25]];
+const SLOTS=[["S","Śniadanie",.25],["P","Przekąska",.15],["O","Obiad",.35],["K","Kolacja",.25]];
 
 /* ---------- Przepisy: ilości na jedną porcję bazową, program przelicza je na kalorie każdej osoby ---------- */
 const RECIPES=[
@@ -624,7 +625,7 @@ function h(tag,props,...kids){
   for(const c of kids.flat(3)){if(c==null||c===false)continue;e.append(c.nodeType?c:document.createTextNode(c))}
   return e;
 }
-let tab="plan",draft=null,dirty=false,formError="",armed=false;
+let goToday=true,tab="plan",draft=null,dirty=false,formError="",armed=false;
 const openMeals=new Set();
 let toastTimer;
 function toast(msg){const t=$("toast");t.textContent=msg;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.hidden=true,4000)}
@@ -647,7 +648,7 @@ function flush(){setTimeout(()=>{if(pending&&!quiet()){pending=false;if(!dirty)d
 document.addEventListener("focusout",flush);
 document.addEventListener("pointerdown",()=>{ptrDown=true},true);
 for(const ev of ["pointerup","pointercancel"])document.addEventListener(ev,()=>{ptrDown=false;flush()},true);
-function setTab(t){tab=["plan","dziennik","zakupy","przepisy","dieta"].includes(t)?t:"plan";try{if(location.hash.slice(1)!==tab)history.replaceState(null,"","#"+tab)}catch(e){}render();window.scrollTo(0,0)}
+function setTab(t){tab=["plan","dziennik","zakupy","przepisy","dieta"].includes(t)?t:"plan";try{if(location.hash.slice(1)!==tab)history.replaceState(null,"","#"+tab)}catch(e){}window.scrollTo(0,0);goToday=true;render()}
 function render(){
   for(const b of document.querySelectorAll("nav button"))b.setAttribute("aria-selected",String(b.dataset.tab===tab));
   const v=$("view"),kids=[];
@@ -657,7 +658,11 @@ function render(){
     if(state.shared&&!state.canWrite)kids.push(h("div",{class:"note"},"Masz dostęp tylko do podglądu. Aby odhaczać zakupy i zmieniać dietę, poproś właściciela o dostęp do edycji."));
     kids.push(tab==="plan"?viewPlan():tab==="dziennik"?viewLog():tab==="zakupy"?viewShop():tab==="przepisy"?viewRecipes():viewDiet());
   }
+  const y=window.scrollY;
   v.replaceChildren(...kids.flat().filter(Boolean));
+  /* Po wejściu w jadłospis ekran przewija się do dzisiejszego dnia, o ile jest w planie. Przy zwykłym odświeżeniu widok zostaje tam, gdzie był. */
+  if(tab==="plan"&&goToday&&state.ready&&state.plan){goToday=false;const t=$("today");if(t&&t.previousElementSibling)t.scrollIntoView({block:"start"})}
+  else if(window.scrollY!==y)window.scrollTo(0,y);
 }
 function emptyState(){
   return h("div",{class:"empty"},h("h2",null,"Nie ma jeszcze jadłospisu"),
@@ -671,8 +676,9 @@ function viewPlan(){
     h("div",null,h("h2",null,"Jadłospis na "+p.nDays+(p.nDays===1?" dzień":" dni")),
       h("div",{class:"muted small"},p.people.map(x=>x.name+" "+x.kcal+" kcal").join(" · "))),
     w&&h("button",{class:"btn small",onclick:()=>{const r=buildPlan(planSettings(p),p,true);if(r.error)return toast(r.error);store.setPlan(r.plan);store.resetChecks();toast("Ułożono nowy jadłospis")}},"Ułóż od nowa"));
-  const days=h("div",{class:"days"},p.days.map((day,i)=>h("section",{class:"day"},
-    h("header",null,h("b",null,dayLabel(p,i))),
+  const today=todayISO();
+  const days=h("div",{class:"days"},p.days.map((day,i)=>h("section",{class:"day"+(isoOf(p,i)===today?" today":""),id:isoOf(p,i)===today?"today":null},
+    h("header",null,h("b",null,dayLabel(p,i)),isoOf(p,i)===today&&h("span",{class:"pill"},"Dziś")),
     SLOTS.map(([s,label])=>{const r=R[day[s]];if(!r)return null;const key=i+s,who=p.people.filter(x=>eats(p,i,s,x));
       return h("details",{class:"meal",open:openMeals.has(key),ontoggle:e=>{e.target.open?openMeals.add(key):openMeals.delete(key)}},
         h("summary",null,h("span",{class:"slot"},label+(s==="O"&&leftover(p,i)?" · z wcześniejszego gotowania":"")),h("span",{class:"name"},r.name),h("span",{class:"chev","aria-hidden":"true"},"▾"),
@@ -1029,5 +1035,8 @@ for(const b of document.querySelectorAll("nav button"))b.addEventListener("click
 window.addEventListener("hashchange",()=>{const t=location.hash.slice(1);if(t&&t!==tab)setTab(t)});
 if(["dziennik","zakupy","przepisy","dieta"].includes(location.hash.slice(1)))tab=location.hash.slice(1);
 $("status").addEventListener("click",()=>{if(!state.app)return;setTab("dieta");const p=$("share-panel");if(p)p.scrollIntoView({block:"center"})});
+/* Przeglądarka po wczytaniu strony potrafi sama przywrócić przewinięcie na górę, więc do dzisiejszego dnia przewijamy jeszcze raz. */
+try{history.scrollRestoration="manual"}catch(e){}
+window.addEventListener("load",()=>{if(tab==="plan"&&!quiet()){goToday=true;render()}});
 render();connect();
 </script>
