@@ -85,13 +85,19 @@ th{font-size:.74rem;color:var(--muted);font-weight:600}
 .bar i{display:block;height:100%;background:var(--leaf);border-radius:99px;transition:width .2s}
 .cats{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;align-items:start}
 .items{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
-.items li{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);min-height:44px}
+.items li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;border-top:1px solid var(--line);min-height:44px}
 .items li:first-child{border-top:0}
 .items label{flex:1;display:flex;align-items:center;gap:10px;padding:8px 0;cursor:pointer;min-width:0}
 .items input[type=checkbox]{width:20px;height:20px;accent-color:var(--leaf);flex:none}
 .items .n{flex:1;min-width:0;overflow-wrap:anywhere}
 .items .q{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;font-size:.92rem}
-.items li.done .n{text-decoration:line-through;color:var(--muted)}
+.items li.done .n,.items li.have .n{text-decoration:line-through;color:var(--muted)}
+.items .n small.bought{display:block;font-size:.76rem;color:var(--leaf);text-decoration:none;text-transform:none;letter-spacing:0;font-weight:600}
+.items .qbtn{border:0;background:none;color:var(--beet);font:inherit;font-size:.92rem;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;padding:8px 0;text-decoration:underline dotted;text-underline-offset:3px}
+.items li.have .qbtn{color:var(--muted)}
+.qedit{flex-basis:100%;display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:2px 0 12px}
+.qedit label{display:flex;flex-direction:column;gap:3px;font-size:.78rem;color:var(--muted)}
+.qedit .qrow{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px}
 .x{border:0;background:none;color:var(--muted);font-size:1.2rem;line-height:1;padding:8px;cursor:pointer;border-radius:8px}
 input[type=text],input[type=password],input[type=number],input[type=date],select{font-size:1rem;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink);min-width:0}
 .grow{flex:1 1 160px}
@@ -377,6 +383,11 @@ function fmtShop(k,g){
   const r=Math.ceil(g/10)*10,ml=i[7]==="ml";
   return r>=1000?num(r/1000,2)+(ml?" l":" kg"):r+(ml?" ml":" g");
 }
+/* Ile naprawdę do kupienia: nadpisanie z listy, inaczej wartość wyliczona z jadłospisu. */
+function shopAmount(k,t){const q=state.qty[k]||{};return q.buy&&q.buy.trim()?q.buy.trim():fmtShop(k,t[k])}
+/* Pozycja załatwiona: odhaczona albo oznaczona „mamy w domu”. */
+const shopHandled=k=>!!state.checks[k]||!!(state.qty[k]&&state.qty[k].have);
+function commitQty(k,computed){const d=qtyDraft[k]||{};let buy=String(d.buy||"").trim().slice(0,24);const got=String(d.got||"").trim().slice(0,24);if(buy===computed)buy="";store.setQty(k,{buy,got})}
 const cookDay=(p,i)=>p.cook>1?i-i%p.cook:i;
 /* Czy obiad dnia i pochodzi z gotowania w pierwszym dniu bloku (to samo danie). */
 const leftover=(p,i)=>p.cook>1&&i%p.cook>0&&p.days[i].O===p.days[cookDay(p,i)].O;
@@ -400,6 +411,8 @@ function shopping(p,days){
   return t;
 }
 const cleanDays=a=>Array.isArray(a)?[...new Set(a.filter(n=>Number.isInteger(n)&&n>=0&&n<14))].sort((x,y)=>x-y):[];
+/* qty[klucz] = {buy, got, have}: ile do kupienia (nadpisanie), ile kupione, czy mamy w domu. Dane współdzielone, więc czyścimy. */
+function cleanQty(raw){const o={};if(raw&&typeof raw==="object")for(const k in raw){const v=raw[k];if(v&&typeof v==="object"){const e={};if(v.buy)e.buy=String(v.buy).slice(0,24);if(v.got)e.got=String(v.got).slice(0,24);if(v.have)e.have=true;if(Object.keys(e).length)o[k]=e}}return o}
 function shopDays(p){const d=state.shopDays.filter(i=>i<p.days.length);return d.length&&d.length<p.days.length?d:null}
 function dayLabel(p,i){return dateOf(p,i).toLocaleDateString("pl-PL",{weekday:"long",day:"numeric",month:"numeric"})}
 function dayShort(p,i){return dateOf(p,i).toLocaleDateString("pl-PL",{weekday:"short",day:"numeric",month:"numeric"})}
@@ -411,18 +424,19 @@ function dayMacros(p,i,person){
 }
 
 /* ---------- Magazyn danych: baza współdzielona albo pamięć przeglądarki ---------- */
-const state={plan:null,rawPlan:null,custom:[],checks:{},shopDays:[],log:{},extras:[],ready:false,shared:false,canWrite:true,stale:false,ai:null,aiImages:null,app:false,fb:false,hid:"",aiKey:""};
+const state={plan:null,rawPlan:null,custom:[],checks:{},qty:{},shopDays:[],log:{},extras:[],ready:false,shared:false,canWrite:true,stale:false,ai:null,aiImages:null,app:false,fb:false,hid:"",aiKey:""};
 let store=null;
 function localStore(){
   const KEY="wspolny-jadlospis";
-  let d={plan:null,checks:{},extras:[],recipes:[],log:{}};
+  let d={plan:null,checks:{},qty:{},extras:[],recipes:[],log:{}};
   try{Object.assign(d,JSON.parse(localStorage.getItem(KEY)||"{}"))}catch(e){}
-  const push=()=>{try{localStorage.setItem(KEY,JSON.stringify(d))}catch(e){}state.rawPlan=d.plan;state.custom=(d.recipes||[]).map(x=>{const c=cleanRecipe(x);if(c)c.id=x.id;return c}).filter(Boolean);state.checks=d.checks||{};state.shopDays=cleanDays(d.shopDays);state.log=d.log||{};state.extras=d.extras||[];state.ready=true;onData()};
+  const push=()=>{try{localStorage.setItem(KEY,JSON.stringify(d))}catch(e){}state.rawPlan=d.plan;state.custom=(d.recipes||[]).map(x=>{const c=cleanRecipe(x);if(c)c.id=x.id;return c}).filter(Boolean);state.checks=d.checks||{};state.qty=cleanQty(d.qty);state.shopDays=cleanDays(d.shopDays);state.log=d.log||{};state.extras=d.extras||[];state.ready=true;onData()};
   push();
   return{
     setPlan(p){d.plan=p;push()},
     setCheck(k,v){d.checks={...d.checks,[k]:v};push()},
-    resetChecks(keepDays){d.checks={};if(!keepDays)d.shopDays=[];d.extras=d.extras.map(e=>({...e,done:false}));push()},
+    resetChecks(keepDays){d.checks={};d.qty={};if(!keepDays)d.shopDays=[];d.extras=d.extras.map(e=>({...e,done:false}));push()},
+    setQty(k,patch){const cur=(d.qty&&d.qty[k])||{};d.qty={...d.qty,[k]:{...cur,...patch}};push()},
     setShopDays(a){d.shopDays=a;push()},
     addExtra(name){d.extras=[...d.extras,{id:"e"+Date.now(),name,done:false,at:Date.now()}];push()},
     toggleExtra(id,v){d.extras=d.extras.map(e=>e.id===id?{...e,done:v}:e);push()},
@@ -491,13 +505,14 @@ function fbStore(fs,hid){
   window.firebase.auth().onAuthStateChanged(u=>{if(!u)reauth()});
   base.onSnapshot(s=>{const k=s.exists&&typeof s.data().aiKey==="string"?s.data().aiKey:"";if(k!==state.aiKey){useAiKey(k);onData()}},dead);
   planRef.onSnapshot({includeMetadataChanges:true},s=>{fresh(s);state.rawPlan=s.exists?s.data():null;gotPlan=true;state.ready=gotRecipes||state.ready;onData()},dead);
-  checksRef.onSnapshot(s=>{const d=s.exists&&s.data().done;state.checks=d&&typeof d==="object"?d:{};state.shopDays=cleanDays(s.exists&&s.data().days);onData()},dead);
+  checksRef.onSnapshot(s=>{const d=s.exists&&s.data().done;state.checks=d&&typeof d==="object"?d:{};state.qty=cleanQty(s.exists&&s.data().qty);state.shopDays=cleanDays(s.exists&&s.data().days);onData()},dead);
   extras.onSnapshot(s=>{state.extras=s.docs.map(x=>{const d=x.data()||{};return{id:x.id,name:String(d.name||"").slice(0,80),done:!!d.done,at:+d.at||0}}).sort((a,b)=>a.at-b.at);onData()},dead);
   base.collection("log").onSnapshot(s=>{const m={};for(const x of s.docs)m[x.id]=x.data()||{};state.log=m;onData()},dead);
   recipes.onSnapshot(s=>{state.custom=s.docs.map(x=>{const c=cleanRecipe(x.data());if(c)c.id=x.id;return c}).filter(Boolean).sort((a,b)=>a.at-b.at);gotRecipes=true;state.ready=gotPlan||state.ready;onData()},dead);
   return{
     setPlan(p){run(()=>planRef.set({...p,stamp:Date.now()}))},
     setCheck(k,v){run(()=>checksRef.set({done:{[k]:v}},{merge:true}))},
+    setQty(k,patch){run(()=>checksRef.set({qty:{[k]:patch}},{merge:true}))},
     setShopDays(a){run(()=>checksRef.set({days:a},{merge:true}))},
     resetChecks(keepDays){const ex=state.extras.filter(e=>e.done),days=keepDays?state.shopDays:[];run(()=>checksRef.set({done:{},days}));for(const e of ex)run(()=>extras.doc(e.id).update({done:false}))},
     addExtra(name){run(()=>extras.add({name,done:false,at:Date.now()}))},
@@ -581,11 +596,12 @@ function dbStore(db){
   recipes.onSnapshot(s=>{state.custom=s.docs.map(x=>{const c=cleanRecipe(x.data());if(c)c.id=x.id;return c}).filter(Boolean).sort((a,b)=>a.at-b.at);gotRecipes=true;state.ready=gotPlan;onData()},dead);
   const logCol=db.collection("log");
   logCol.onSnapshot(s=>{const m={};for(const x of s.docs)m[x.id]=x.data()||{};state.log=m;onData()},dead);
-  checksRef.onSnapshot(s=>{checksExist=s.exists;const d=s.exists&&s.data().done;state.checks=d&&typeof d==="object"?d:{};state.shopDays=cleanDays(s.exists&&s.data().days);onData()},dead);
+  checksRef.onSnapshot(s=>{checksExist=s.exists;const d=s.exists&&s.data().done;state.checks=d&&typeof d==="object"?d:{};state.qty=cleanQty(s.exists&&s.data().qty);state.shopDays=cleanDays(s.exists&&s.data().days);onData()},dead);
   extras.onSnapshot(s=>{state.extras=s.docs.map(x=>{const d=x.data()||{};return{id:x.id,name:String(d.name||"").slice(0,80),done:!!d.done,at:+d.at||0}}).sort((a,b)=>a.at-b.at);onData()},dead);
   return{
     setPlan(p){run(()=>planRef.set({...p,stamp:Date.now()}))},
     setCheck(k,v){run(()=>checksExist?checksRef.update({done:{[k]:v}}):checksRef.set({done:{[k]:v}}))},
+    setQty(k,patch){run(()=>checksExist?checksRef.update({qty:{[k]:patch}}):checksRef.set({qty:{[k]:patch}}))},
     setShopDays(a){run(()=>checksExist?checksRef.update({days:a}):checksRef.set({done:{},days:a}))},
     resetChecks(keepDays){const ex=state.extras.filter(e=>e.done),days=keepDays?state.shopDays:[];run(()=>checksRef.set({done:{},days}));for(const e of ex)run(()=>extras.doc(e.id).update({done:false}))},
     addExtra(name){run(()=>extras.add({name,done:false,at:Date.now()}))},
@@ -625,7 +641,7 @@ function h(tag,props,...kids){
   for(const c of kids.flat(3)){if(c==null||c===false)continue;e.append(c.nodeType?c:document.createTextNode(c))}
   return e;
 }
-let goToday=true,tab="plan",draft=null,dirty=false,formError="",armed=false;
+let goToday=true,tab="plan",draft=null,dirty=false,formError="",armed=false,editQty="",qtyDraft={};
 const openMeals=new Set();
 let toastTimer;
 function toast(msg){const t=$("toast");t.textContent=msg;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.hidden=true,4000)}
@@ -784,12 +800,28 @@ function viewShop(){
   const p=state.plan;if(!p||!p.days.length)return[emptyState()];
   const w=state.canWrite,sel=shopDays(p),t=shopping(p,sel),keys=Object.keys(t);
   const pickDay=i=>{let n=sel?(sel.includes(i)?sel.filter(z=>z!==i):[...sel,i]):[i];if(n.length>=p.days.length)n=[];store.setShopDays(cleanDays(n))};
-  const done=keys.filter(k=>state.checks[k]).length+state.extras.filter(e=>e.done).length,all=keys.length+state.extras.length;
+  const done=keys.filter(shopHandled).length+state.extras.filter(e=>e.done).length,all=keys.length+state.extras.length;
   const item=(checked,name,qty,onch,del)=>h("li",{class:checked?"done":""},
     h("label",null,h("input",{type:"checkbox",checked,disabled:!w,onchange:e=>onch(e.target.checked)}),h("span",{class:"n"},name),qty&&h("span",{class:"q"},qty)),
     del&&w&&h("button",{class:"x","aria-label":"Usuń "+name,onclick:del},"×"));
+  /* Pozycja z jadłospisu: odhaczenie, edytowalna ilość do kupienia, ilość kupiona i „mamy w domu”. */
+  const shopRow=k=>{
+    const q=state.qty[k]||{},computed=fmtShop(k,t[k]),checked=!!state.checks[k],have=!!q.have,open=editQty===k;
+    return h("li",{class:(checked?"done ":"")+(have?"have":"")},
+      h("label",null,h("input",{type:"checkbox",checked,disabled:!w,onchange:e=>store.setCheck(k,e.target.checked)}),
+        h("span",{class:"n"},ING[k][0],q.got&&q.got.trim()&&!have?h("small",{class:"bought"},"kupione: "+q.got.trim()):null)),
+      w?h("button",{class:"q qbtn",type:"button",onclick:()=>{const o=editQty===k;editQty=o?"":k;if(!o)qtyDraft[k]={buy:q.buy||"",got:q.got||""};render()}},have?"mamy w domu":shopAmount(k,t))
+       :h("span",{class:"q"},have?"mamy w domu":shopAmount(k,t)),
+      open&&w?h("div",{class:"qedit"},
+        h("label",null,"Do kupienia",h("input",{type:"text",id:"q-buy-"+k,value:(qtyDraft[k]&&qtyDraft[k].buy)||"",placeholder:computed,maxLength:24,oninput:e=>{(qtyDraft[k]=qtyDraft[k]||{}).buy=e.target.value},onchange:()=>commitQty(k,computed)})),
+        h("label",null,"Kupione",h("input",{type:"text",id:"q-got-"+k,value:(qtyDraft[k]&&qtyDraft[k].got)||"",placeholder:"ile kupione",maxLength:24,oninput:e=>{(qtyDraft[k]=qtyDraft[k]||{}).got=e.target.value},onchange:()=>commitQty(k,computed)})),
+        h("div",{class:"qrow"},
+          h("button",{class:"btn small",type:"button",onclick:()=>{commitQty(k,computed);store.setQty(k,{have:!have});editQty="";render()}},have?"Jednak potrzebujemy":"Mamy w domu"),
+          h("button",{class:"btn small",type:"button",onclick:()=>{commitQty(k,computed);editQty="";render()}},"Gotowe")))
+      :null);
+  };
   const top=h("div",{class:"panel"},
-    h("div",{class:"row spread"},h("h2",null,"Lista zakupów"),h("span",{class:"muted small"},"Kupione "+done+" z "+all)),
+    h("div",{class:"row spread"},h("h2",null,"Lista zakupów"),h("span",{class:"muted small"},"Gotowe "+done+" z "+all)),
     h("div",{class:"bar"},h("i",{style:"width:"+(all?done/all*100:0)+"%"})),
     h("div",{class:"field"},h("span",{class:"muted small"},"Zakupy na które dni?"),h("div",{class:"checks"},
       h("button",{class:"chip sm"+(sel?"":" on"),type:"button",disabled:!w,onclick:()=>store.setShopDays([])},"Cały jadłospis"),
@@ -799,16 +831,16 @@ function viewShop(){
       h("button",{class:"btn",type:"submit"},"Dodaj")),
     h("div",{class:"row"},
       h("button",{class:"btn small",onclick:copyList},"Kopiuj listę"),
-      w&&done>0&&h("button",{class:"btn small",onclick:()=>{if(!armed){armed=true;render();setTimeout(()=>{armed=false;render()},4000);return}armed=false;store.resetChecks(true)}},armed?"Na pewno odznaczyć?":"Odznacz wszystko")));
+      w&&done>0&&h("button",{class:"btn small",onclick:()=>{if(!armed){armed=true;render();setTimeout(()=>{armed=false;render()},4000);return}armed=false;store.resetChecks(true)}},armed?"Na pewno wyczyścić?":"Wyczyść zakupy")));
   const cats=h("div",{class:"cats"},
     state.extras.length?h("section",{class:"panel"},h("h3",null,"Dopisane ręcznie"),h("ul",{class:"items"},[...state.extras].sort((a,b)=>(a.done?1:0)-(b.done?1:0)).map(e=>item(e.done,e.name,"",v=>store.toggleExtra(e.id,v),()=>store.delExtra(e.id))))):null,
-    CATS.map(([c,label])=>{const ks=keys.filter(k=>ING[k][1]===c).sort((a,b)=>(state.checks[a]?1:0)-(state.checks[b]?1:0)||ING[a][0].localeCompare(ING[b][0],"pl"));
-      return ks.length?h("section",{class:"panel"},h("h3",null,label),h("ul",{class:"items"},ks.map(k=>item(!!state.checks[k],ING[k][0],fmtShop(k,t[k]),v=>store.setCheck(k,v))))):null}));
-  return[top,cats,h("p",{class:"muted small",style:"margin:0"},"Ilości są zaokrąglone w górę. Sól, przyprawy, czosnek, cytrynę i zioła weź z domowych zapasów.")];
+    CATS.map(([c,label])=>{const ks=keys.filter(k=>ING[k][1]===c).sort((a,b)=>(shopHandled(a)?1:0)-(shopHandled(b)?1:0)||ING[a][0].localeCompare(ING[b][0],"pl"));
+      return ks.length?h("section",{class:"panel"},h("h3",null,label),h("ul",{class:"items"},ks.map(shopRow))):null}));
+  return[top,cats,h("p",{class:"muted small",style:"margin:0"},"Dotknij ilości, żeby wpisać, ile naprawdę kupić, zaznaczyć „mamy w domu” albo zapisać, ile kupione. Ilości są zaokrąglone w górę. Sól, przyprawy i zioła weź z domowych zapasów.")];
 }
 function copyList(){
   const p=state.plan,sel=shopDays(p),t=shopping(p,sel),lines=["Lista zakupów ("+(sel?sel.map(i=>dayShort(p,i)).join(", "):p.nDays+" dni")+")"];
-  for(const [c,label] of CATS){const ks=Object.keys(t).filter(k=>ING[k][1]===c&&!state.checks[k]);if(!ks.length)continue;lines.push("",label+":");for(const k of ks)lines.push("- "+ING[k][0]+": "+fmtShop(k,t[k]))}
+  for(const [c,label] of CATS){const ks=Object.keys(t).filter(k=>ING[k][1]===c&&!shopHandled(k));if(!ks.length)continue;lines.push("",label+":");for(const k of ks)lines.push("- "+ING[k][0]+": "+shopAmount(k,t))}
   const ex=state.extras.filter(e=>!e.done);if(ex.length){lines.push("","Inne:");for(const e of ex)lines.push("- "+e.name)}
   const text=lines.join("\n");
   const ok=()=>toast("Skopiowano listę. Wklej ją w wiadomości.");
