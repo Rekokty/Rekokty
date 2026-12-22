@@ -642,6 +642,8 @@ function h(tag,props,...kids){
   return e;
 }
 let goToday=true,tab="plan",draft=null,dirty=false,formError="",armed=false,editQty="",qtyDraft={};
+let planSum=(()=>{try{return localStorage.getItem("wj-plan-sum")==="1"}catch(e){return false}})();
+function setPlanSum(v){planSum=v;try{localStorage.setItem("wj-plan-sum",v?"1":"0")}catch(e){}render()}
 const openMeals=new Set();
 let toastTimer;
 function toast(msg){const t=$("toast");t.textContent=msg;t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.hidden=true,4000)}
@@ -692,6 +694,10 @@ function viewPlan(){
     h("div",null,h("h2",null,"Jadłospis na "+p.nDays+(p.nDays===1?" dzień":" dni")),
       h("div",{class:"muted small"},p.people.map(x=>x.name+" "+x.kcal+" kcal").join(" · "))),
     w&&h("button",{class:"btn small",onclick:()=>{const r=buildPlan(planSettings(p),p,true);if(r.error)return toast(r.error);store.setPlan(r.plan);store.resetChecks();toast("Ułożono nowy jadłospis")}},"Ułóż od nowa"));
+  /* Przełącznik: osobna porcja i kalorie dla każdej osoby, albo jedna wspólna suma (gotujemy jeden garnek). */
+  const toggle=p.people.length>1?h("div",{class:"field"},h("span",{class:"muted small"},"Ilości w jadłospisie"),h("div",{class:"checks"},
+    h("button",{class:"chip sm"+(planSum?"":" on"),type:"button","aria-pressed":String(!planSum),onclick:()=>setPlanSum(false)},"Każdy osobno"),
+    h("button",{class:"chip sm"+(planSum?" on":""),type:"button","aria-pressed":String(planSum),onclick:()=>setPlanSum(true)},"Razem dla wszystkich"))):null;
   const today=todayISO();
   const days=h("div",{class:"days"},p.days.map((day,i)=>h("section",{class:"day"+(isoOf(p,i)===today?" today":""),id:isoOf(p,i)===today?"today":null},
     h("header",null,h("b",null,dayLabel(p,i)),isoOf(p,i)===today&&h("span",{class:"pill"},"Dziś")),
@@ -702,10 +708,11 @@ function viewPlan(){
         h("div",{class:"body"},
           h("div",{class:"checks"},h("span",{class:"muted small",style:"align-self:center"},"Kto je:"),
             p.people.map(x=>{const on=who.includes(x);return h("label",{class:"chip sm"+(on?" on":"")},h("input",{type:"checkbox",checked:on,disabled:!w,onchange:()=>setEater(i,s,x,!on)}),x.name)})),
-          who.length?h("div",{class:"scroll"},h("table",null,
-            h("thead",null,h("tr",null,h("th",null,"Składnik"),who.map(x=>h("th",null,x.name)))),
-            h("tbody",null,Object.keys(r.ing).map(k=>h("tr",null,h("td",null,ING[k][0]),who.map(x=>h("td",null,fmtPortion(k,r.ing[k]*factor(x,s,r))))))),
-            h("tfoot",null,h("tr",null,h("td",{class:"muted"},"Energia"),who.map(x=>h("td",{class:"muted"},Math.round(x.kcal*SLOTS.find(z=>z[0]===s)[2])+" kcal")))))):null,
+          who.length?(()=>{const frac=SLOTS.find(z=>z[0]===s)[2],cols=planSum?[{name:"Razem",ppl:who}]:who.map(x=>({name:x.name,ppl:[x]}));
+            return h("div",{class:"scroll"},h("table",null,
+            h("thead",null,h("tr",null,h("th",null,"Składnik"),cols.map(c=>h("th",null,c.name)))),
+            h("tbody",null,Object.keys(r.ing).map(k=>h("tr",null,h("td",null,ING[k][0]),cols.map(c=>h("td",null,fmtPortion(k,c.ppl.reduce((a,x)=>a+r.ing[k]*factor(x,s,r),0))))))),
+            h("tfoot",null,h("tr",null,h("td",{class:"muted"},"Energia"),cols.map(c=>h("td",{class:"muted"},Math.round(c.ppl.reduce((a,x)=>a+x.kcal*frac,0))+" kcal"))))))})():null,
           s==="O"&&p.cook>1&&(leftover(p,i)?h("p",{class:"small muted",style:"margin:0"},"Ugotowane wcześniej ("+dayShort(p,cookDay(p,i))+"). Wystarczy odgrzać."):
             i%p.cook===0&&p.days[i+1]&&leftover(p,i+1)&&h("p",{class:"small muted",style:"margin:0"},"Gotujesz na "+p.cook+" dni. Ilości w tabeli są na jeden dzień, lista zakupów liczy wszystkie.")),
           h("p",{class:"small",style:"margin:0"},r.how),
@@ -714,9 +721,9 @@ function viewPlan(){
               h("option",{value:""},"albo wybierz danie…"),
               RECIPES.filter(z=>z.slot===s&&z.id!==r.id&&allowed(z,p)).sort((a,b)=>(b.custom?1:0)-(a.custom?1:0)||a.name.localeCompare(b.name,"pl")).map(z=>h("option",{value:z.id},(z.custom?"★ ":"")+z.name))))));
     }),
-    h("footer",null,p.people.map(x=>{const m=dayMacros(p,i,x);return h("span",null,h("b",null,x.name+": "),Math.round(m.kcal)+" kcal · B "+Math.round(m.b)+" g · T "+Math.round(m.t)+" g · W "+Math.round(m.w)+" g")}))
+    h("footer",null,(planSum&&p.people.length>1?[{name:"Razem",ppl:p.people}]:p.people.map(x=>({name:x.name,ppl:[x]}))).map(c=>{const m=c.ppl.reduce((a,x)=>{const d=dayMacros(p,i,x);return{kcal:a.kcal+d.kcal,b:a.b+d.b,t:a.t+d.t,w:a.w+d.w}},{kcal:0,b:0,t:0,w:0});return h("span",null,h("b",null,c.name+": "),Math.round(m.kcal)+" kcal · B "+Math.round(m.b)+" g · T "+Math.round(m.t)+" g · W "+Math.round(m.w)+" g")}))
   )));
-  return[head,days,h("p",{class:"muted small",style:"margin:0"},"B – białko, T – tłuszcze, W – węglowodany. Wartości są szacunkowe. Jadłospis nie zastępuje porady dietetyka ani lekarza.")];
+  return[head,toggle,days,h("p",{class:"muted small",style:"margin:0"},"B – białko, T – tłuszcze, W – węglowodany. Wartości są szacunkowe. Jadłospis nie zastępuje porady dietetyka ani lekarza.")];
 }
 function setEater(i,s,x,on){
   const p=state.plan,n={...planSettings(p),days:p.days.map(d=>JSON.parse(JSON.stringify(d)))},day=n.days[i];
